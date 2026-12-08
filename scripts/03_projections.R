@@ -1,3 +1,5 @@
+# 03_projections
+
 #### packages ##################################################################
 
 library(tidyverse)
@@ -116,19 +118,45 @@ pd <- map_dfr(modelable_species, function(sp) {
   map_dfr(t_grid, function(tv) {
     x_pd <- x_train
     x_pd$summer_t_int <- tv
+    draws <- colMeans(dbarts:::predict.bart(model, newdata = x_pd))
     tibble(species = sp, summer_t_int = tv,
-           p = mean(colMeans(dbarts:::predict.bart(model, newdata = x_pd))))
+           p     = mean(draws),
+           lower = quantile(draws, 0.025),
+           upper = quantile(draws, 0.975))
   })
 })
 
+ssp_cols <- c(ssp126 = "#2166ac", ssp245 = "#4dac26", 
+              ssp370 = "#d6604d", ssp585 = "#b2182b")
+
+t_mean <- mean(x_train$summer_t_int)
+
+ssp_lines <- tibble(
+  scenario = names(deltas),
+  xintercept = t_mean + deltas,
+  colour = ssp_cols[names(deltas)]
+)
+
 ggplot(pd, aes(summer_t_int, p)) +
   geom_line() +
-  geom_vline(xintercept = max(x_train$summer_t_int), linetype = 2, colour = "grey50") +
-  facet_wrap(~ species, scales = "free_y") +
+  geom_vline(aes(xintercept = max(x_train$summer_t_int), colour = "observed_max"),
+             linetype = 1, linewidth = 0.6) +
+  geom_vline(data = ssp_lines,
+             aes(xintercept = xintercept, colour = scenario),
+             linetype = 2, linewidth = 0.6) +
+  scale_colour_manual(
+    values = c(ssp_cols, observed_max = "grey40"),
+    labels = c(ssp126 = "SSP1-2.6", ssp245 = "SSP2-4.5", 
+               ssp370 = "SSP3-7.0", ssp585 = "SSP5-8.5",
+               observed_max = "Observed max"),
+    name = NULL) +
+  geom_ribbon(aes(ymin = lower, ymax = upper), alpha = 0.15) +
+  facet_wrap(~ species, scales = "fixed") +
   labs(x = "Interpolated summer soil temperature (°C)",
        y = "Mean predicted P(presence)") +
   theme_minimal() +
-  theme(strip.text = element_text(face = "italic"))
+  theme(strip.text = element_text(face = "italic"),
+        legend.position = "bottom")
 
 cover_matrix |>   # or pa_matrix
   tidyr::pivot_longer(dplyr::all_of(modelable_species), names_to = "species", values_to = "pa") |>
