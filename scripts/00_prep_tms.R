@@ -1,3 +1,4 @@
+#00_prep_tms
 #### packages ##################################################################
 
 library(tidyverse)
@@ -72,7 +73,7 @@ deploy_crop <- tms_index_all |>
 for (i in seq_len(nrow(deploy_crop))) {
   tms <- mc_prep_crop(
     tms,
-    start      = as.POSIXct(deploy_crop$tms_placed[i], tz = "UTC"),
+    start      = as.POSIXct(deploy_crop$tms_placed[i], tz = "UTC") + lubridate::days(1),
     localities = deploy_crop$serial_number[i]
   )
 }
@@ -99,7 +100,7 @@ tms_long_filt <- tms_long |>
   mutate(serial_number = as.character(serial_number)) |>
   filter(lubridate::minute(datetime) == 0) |>   # hourly first — cuts ~75% immediately
   left_join(deploy, by = "serial_number") |>
-  filter(datetime >= tms_placed)  
+  filter(datetime >= as.POSIXct(tms_placed, tz = "UTC") + lubridate::days(1))
 
 str(tms_long_filt)
 summary(tms_long_filt)
@@ -212,6 +213,12 @@ saveRDS(air_t, "data/air_t.rds")
 
 range(air_t$date)
 nrow(air_t)
+
+tms     <- readRDS("data/tms.rds")
+tms_all <- readRDS("data/tms_all.rds")
+
+class(tms); names(tms)
+class(tms_all); names(tms_all)
 ##### saving outputs ###########################################################
 
 saveRDS(tms_all_sf, "data/tms_all_sf.rds")      # 57 loggers, spatial index
