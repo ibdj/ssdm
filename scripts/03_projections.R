@@ -111,7 +111,7 @@ x_train <- readRDS("data/rs.rds") |> sf::st_drop_geometry() |>
   dplyr::select(dplyr::all_of(pred_names)) |> as.data.frame()
 
 t_grid <- seq(min(x_train$summer_t_int), max(x_train$summer_t_int) + 3.9,
-              length.out = 40)   # extend into projection range
+              length.out = 40)
 
 pd <- map_dfr(modelable_species, function(sp) {
   model <- readRDS(paste0("data/bart_pa_", gsub(" ", "_", sp), ".rds"))
@@ -137,7 +137,18 @@ ssp_lines <- tibble(
   colour = ssp_cols[names(deltas)]
 )
 
+t_min <- min(x_train$summer_t_int)
+t_max <- max(x_train$summer_t_int)
+
 ggplot(pd, aes(summer_t_int, p)) +
+  annotate("rect",
+           xmin = t_min, xmax = t_max,
+           ymin = -Inf, ymax = Inf,
+           fill = "steelblue", alpha = 0.08) +
+  geom_ribbon(aes(ymin = lower, ymax = upper, fill = "95% CI"), alpha = 0.15) +
+  geom_ribbon(aes(ymin = p, ymax = p, fill = "Observed T range")) +
+  scale_fill_manual(values = c("95% CI" = "grey50", "Observed T range" = "steelblue"),
+                    name = NULL) +
   geom_line() +
   geom_vline(aes(xintercept = max(x_train$summer_t_int), colour = "observed_max"),
              linetype = 1, linewidth = 0.6) +
@@ -146,17 +157,17 @@ ggplot(pd, aes(summer_t_int, p)) +
              linetype = 2, linewidth = 0.6) +
   scale_colour_manual(
     values = c(ssp_cols, observed_max = "grey40"),
-    labels = c(ssp126 = "SSP1-2.6", ssp245 = "SSP2-4.5", 
+    labels = c(ssp126 = "SSP1-2.6", ssp245 = "SSP2-4.5",
                ssp370 = "SSP3-7.0", ssp585 = "SSP5-8.5",
                observed_max = "Observed max"),
     name = NULL) +
-  geom_ribbon(aes(ymin = lower, ymax = upper), alpha = 0.15) +
   facet_wrap(~ species, scales = "fixed") +
   labs(x = "Interpolated summer soil temperature (°C)",
        y = "Mean predicted P(presence)") +
   theme_minimal() +
   theme(strip.text = element_text(face = "italic"),
-        legend.position = "bottom")
+        legend.position = "bottom") +
+  guides(fill = guide_legend(override.aes = list(alpha = c(0.15, 0.15))))
 
 cover_matrix |>   # or pa_matrix
   tidyr::pivot_longer(dplyr::all_of(modelable_species), names_to = "species", values_to = "pa") |>
@@ -343,4 +354,23 @@ cover_matrix |>   # or pa_matrix
     B_now    <- weighted.mean(idx_modelable$B_std, w = df$area_now)
     B_future <- weighted.mean(idx_modelable$B_std, w = df$area_future)
     B_future - B_now     # > 0 = the area as a whole borealizes
+
+    
+#### credibility of the reponse curves/partial dependence ######################
+    t_grid <- seq(min(x_train$summer_t_int), max(x_train$summer_t_int), length.out = 40)
+    
+    pd_ci <- purrr::map_dfr(modelable_species, \(sp) {
+      m <- readRDS(paste0("data/bart_pa_", gsub(" ", "_", sp), ".rds"))
+      purrr::map_dfr(t_grid, \(t) {
+        nd <- x_train
+        nd$summer_t_int <- t
+        p <- dbarts:::predict.bart(m, newdata = nd)   # draws x plots
+        d <- rowMeans(p)                               # one PD value per draw
+        tibble::tibble(taxon = sp, summer_t_int = t, median = median(d),
+                       lower = quantile(d, 0.025), upper = quantile(d, 0.975))
+      })
+    }, .progress = TRUE)
+    
+    saveRDS(pd_ci, "data/pd_ci_summer_t.rds")
+    dplyr::count(pd_ci, taxon) |> dplyr::distinct(n)   # 30 expected
     
