@@ -178,6 +178,22 @@ st_bbox(tms_all_sf)
 sum(!st_is_valid(tms_all_sf))
 nrow(tms_all_sf)
 
+#### with in landscape variation ###############################################
+
+tms_metrics <- readRDS("data/tms_metrics.rds")
+summary(tms_metrics$summer_t)
+sd(tms_metrics$summer_t, na.rm = TRUE)
+range(tms_metrics$summer_t, na.rm = TRUE)
+
+##### checking the air temperature #############################################
+air_raw <- data.table::fread("data/raw/<your_air_temp_file>.txt") |>
+  tibble::as_tibble()
+
+names(air_raw)
+head(air_raw)
+summary(air_raw$air_temperature_2m)   # look for -9999 or similar missing codes
+table(air_raw$`Quality Flag`)
+range(air_raw$Date)
 ##### saving outputs ###########################################################
 
 saveRDS(tms_all_sf, "data/tms_all_sf.rds")      # 57 loggers, spatial index
