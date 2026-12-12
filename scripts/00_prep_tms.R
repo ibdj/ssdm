@@ -199,6 +199,19 @@ head(air_raw)
 summary(air_raw$air_temperature_2m)   # look for -9999 or similar missing codes
 table(air_raw$`Quality Flag`)
 range(air_raw$Date)
+
+air_t <- air_raw |>
+  dplyr::filter(`Quality Flag` == "good") |>
+  dplyr::mutate(datetime = lubridate::force_tz(as.POSIXct(paste(Date, Time)), "Etc/GMT+3") |>
+                  lubridate::with_tz("UTC"),
+                date = as.Date(datetime)) |>
+  dplyr::summarise(air_t = mean(air_temperature_2m), n = dplyr::n(), .by = date) |>
+  dplyr::filter(n >= 40)   # at least 40 of 48 half-hours per day
+
+saveRDS(air_t, "data/air_t.rds")
+
+range(air_t$date)
+nrow(air_t)
 ##### saving outputs ###########################################################
 
 saveRDS(tms_all_sf, "data/tms_all_sf.rds")      # 57 loggers, spatial index
