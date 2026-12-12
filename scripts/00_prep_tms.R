@@ -186,8 +186,13 @@ sd(tms_metrics$summer_t, na.rm = TRUE)
 range(tms_metrics$summer_t, na.rm = TRUE)
 
 ##### checking the air temperature #############################################
-air_raw <- data.table::fread("data/raw/<your_air_temp_file>.txt") |>
-  tibble::as_tibble()
+air_dir  <- "data/air temperature 2 m - 30 min sample_10.17897_PGN3-7597"
+air_path <- file.path(air_dir, "air temperature 2 m - 30 min sample_10.17897_PGN3-7597_data.txt")
+
+file.exists(air_path)        # TRUE expected
+readLines(air_path, n = 5)
+
+air_raw <- readr::read_tsv(air_path, na = c("-9999", ""), show_col_types = FALSE)
 
 names(air_raw)
 head(air_raw)
