@@ -8,7 +8,7 @@ library(dbarts)
 library(terra) 
 library(raster)
 
-#### packages ##################################################################
+#### dirs ### ##################################################################
 
 ssp_dirs <- c(ssp126 = "~/Library/CloudStorage/OneDrive-Aarhusuniversitet/MappingPlants/02 Modelling future changes/data/CMIP6/CMIP6 - Mean temperature (T) Change deg C - Long Term (2081-2100) SSP1-2.6 (rel. to 1995-2014) - June to August (32 models)",
               ssp245 = "~/Library/CloudStorage/OneDrive-Aarhusuniversitet/MappingPlants/02 Modelling future changes/data/CMIP6/CMIP6 - Mean temperature (T) Change deg C - Long Term (2081-2100) SSP2-4.5 (rel. to 1995-2014) - June to August (34 models)",
@@ -20,6 +20,8 @@ deltas <- sapply(ssp_dirs, \(d) {
                  matrix(c(-51.38079898859376, 64.13399461827079), ncol = 2))[1, 1]
 })
 deltas
+
+saveRDS(deltas, "data/deltas.rds")
 
 #### setup #####################################################################
 set.seed(42)
@@ -105,6 +107,49 @@ sp_change |>
   pivot_wider(names_from = scenario, values_from = mean_change) |>
   arrange(desc(ssp585)) |>
   print(n = 17)
+
+#### soil-air temperature relationship (for scaling the deltas) ###############
+
+tms_long_filt <- readRDS("data/tms_long_filt.rds")
+air_t         <- readRDS("data/air_t.rds")
+
+tms_long_filt |>
+  dplyr::filter(sensor_name == "TMS_T1",
+                lubridate::month(datetime) %in% 6:8) |>
+  dplyr::distinct(year = lubridate::year(datetime), serial_number) |>
+  dplyr::count(year)
+
+tms_long_filt |>
+  dplyr::filter(sensor_name == "TMS_T1",
+                lubridate::month(datetime) %in% 6:8) |>
+  dplyr::distinct(year = lubridate::year(datetime), serial_number) |>
+  dplyr::count(year)
+
+soil_summer <- tms_long_filt |>
+  dplyr::filter(sensor_name == "TMS_T1", lubridate::month(datetime) %in% 6:8) |>
+  dplyr::mutate(date = as.Date(datetime), year = lubridate::year(datetime)) |>
+  dplyr::summarise(soil_t = mean(value, na.rm = TRUE), n_days = dplyr::n_distinct(date),
+                   .by = c(serial_number, year)) |>
+  dplyr::filter(n_days >= 85)          # of 92 summer days
+
+air_summer <- air_t |>
+  dplyr::filter(lubridate::month(date) %in% 6:8) |>
+  dplyr::mutate(year = lubridate::year(date)) |>
+  dplyr::summarise(air_t = mean(air_t), n_days_air = dplyr::n(), .by = year)
+
+soil_air <- dplyr::inner_join(soil_summer, air_summer, by = "year")
+
+air_summer
+dplyr::count(soil_air, year)
+
+# model 
+m_sa <- lme4::lmer(soil_t ~ air_t + (1 | serial_number), data = soil_air)
+
+summary(m_sa)$coefficients
+confint(m_sa, parm = "air_t", method = "profile")
+
+# how many loggers carry the slope (>= 2 complete summers)
+soil_air |> dplyr::count(serial_number) |> dplyr::count(n_years = n)
 
 #### partial dependence: summer_t_int ##########################################
 x_train <- readRDS("data/rs.rds") |> sf::st_drop_geometry() |>
