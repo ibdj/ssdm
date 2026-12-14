@@ -1,4 +1,5 @@
 # 03_projections
+# version 2026-12-14
 
 #### packages ##################################################################
 
@@ -103,7 +104,6 @@ sp_change <- map_dfr(modelable_species, function(sp) {
   })
 })
 
-sp_change |>
   pivot_wider(names_from = scenario, values_from = mean_change) |>
   arrange(desc(ssp585)) |>
   print(n = 17)
@@ -151,80 +151,9 @@ confint(m_sa, parm = "air_t", method = "profile")
 # how many loggers carry the slope (>= 2 complete summers)
 soil_air |> dplyr::count(serial_number) |> dplyr::count(n_years = n)
 
-#### partial dependence: summer_t_int ##########################################
-x_train <- readRDS("data/rs.rds") |> sf::st_drop_geometry() |>
-  dplyr::select(dplyr::all_of(pred_names)) |> as.data.frame()
-
-t_grid <- seq(min(x_train$summer_t_int), max(x_train$summer_t_int) + 3.9,
-              length.out = 40)
-
-pd <- map_dfr(modelable_species, function(sp) {
-  model <- readRDS(paste0("data/bart_pa_", gsub(" ", "_", sp), ".rds"))
-  map_dfr(t_grid, function(tv) {
-    x_pd <- x_train
-    x_pd$summer_t_int <- tv
-    draws <- colMeans(dbarts:::predict.bart(model, newdata = x_pd))
-    tibble(species = sp, summer_t_int = tv,
-           p     = mean(draws),
-           lower = quantile(draws, 0.025),
-           upper = quantile(draws, 0.975))
-  })
-})
-
-ssp_cols <- c(ssp126 = "#2166ac", ssp245 = "#4dac26", 
-              ssp370 = "#d6604d", ssp585 = "#b2182b")
-
-t_mean <- mean(x_train$summer_t_int)
-
-ssp_lines <- tibble(
-  scenario = names(deltas),
-  xintercept = t_mean + deltas,
-  colour = ssp_cols[names(deltas)]
-)
-
-t_min <- min(x_train$summer_t_int)
-t_max <- max(x_train$summer_t_int)
-
-ggplot(pd, aes(summer_t_int, p)) +
-  annotate("rect",
-           xmin = t_min, xmax = t_max,
-           ymin = -Inf, ymax = Inf,
-           fill = "steelblue", alpha = 0.08) +
-  geom_ribbon(aes(ymin = lower, ymax = upper, fill = "95% CI"), alpha = 0.15) +
-  geom_ribbon(aes(ymin = p, ymax = p, fill = "Observed T range")) +
-  scale_fill_manual(values = c("95% CI" = "grey50", "Observed T range" = "steelblue"),
-                    name = NULL) +
-  geom_line() +
-  geom_vline(aes(xintercept = max(x_train$summer_t_int), colour = "observed_max"),
-             linetype = 1, linewidth = 0.6) +
-  geom_vline(data = ssp_lines,
-             aes(xintercept = xintercept, colour = scenario),
-             linetype = 2, linewidth = 0.6) +
-  scale_colour_manual(
-    values = c(ssp_cols, observed_max = "grey40"),
-    labels = c(ssp126 = "SSP1-2.6", ssp245 = "SSP2-4.5",
-               ssp370 = "SSP3-7.0", ssp585 = "SSP5-8.5",
-               observed_max = "Observed max"),
-    name = NULL) +
-  facet_wrap(~ species, scales = "fixed") +
-  labs(x = "Interpolated summer soil temperature (°C)",
-       y = "Mean predicted P(presence)") +
-  theme_minimal() +
-  theme(strip.text = element_text(face = "italic"),
-        legend.position = "bottom") +
-  guides(fill = guide_legend(override.aes = list(alpha = c(0.15, 0.15))))
-
-cover_matrix |>   # or pa_matrix
-  tidyr::pivot_longer(dplyr::all_of(modelable_species), names_to = "species", values_to = "pa") |>
-  dplyr::filter(pa > 0) |>
-  dplyr::summarise(ndwi_mean = mean(ndwi), .by = species) |> arrange(desc(ndwi_mean))
-  dplyr::arrange(dplyr::desc(ndwi_mean))  
-
-  #dplyr::summarise(t_mean = mean(summer_t_int), n = dplyr::n(), .by = species) |>
-  #dplyr::arrange(dplyr::desc(t_mean))
-# richness
+##### richness #################################################################
   
-  # Mean richness change per scenario
+#### Mean richness change per scenario #####
   richness_summary <- map_dfr(scenarios, function(sc) {
     change <- rast(paste0("data/richness_change_", sc, ".tif"))
     tibble(
@@ -400,22 +329,4 @@ cover_matrix |>   # or pa_matrix
     B_future <- weighted.mean(idx_modelable$B_std, w = df$area_future)
     B_future - B_now     # > 0 = the area as a whole borealizes
 
-    
-#### credibility of the reponse curves/partial dependence ######################
-    t_grid <- seq(min(x_train$summer_t_int), max(x_train$summer_t_int), length.out = 40)
-    
-    pd_ci <- purrr::map_dfr(modelable_species, \(sp) {
-      m <- readRDS(paste0("data/bart_pa_", gsub(" ", "_", sp), ".rds"))
-      purrr::map_dfr(t_grid, \(t) {
-        nd <- x_train
-        nd$summer_t_int <- t
-        p <- dbarts:::predict.bart(m, newdata = nd)   # draws x plots
-        d <- rowMeans(p)                               # one PD value per draw
-        tibble::tibble(taxon = sp, summer_t_int = t, median = median(d),
-                       lower = quantile(d, 0.025), upper = quantile(d, 0.975))
-      })
-    }, .progress = TRUE)
-    
-    saveRDS(pd_ci, "data/pd_ci_summer_t.rds")
-    dplyr::count(pd_ci, taxon) |> dplyr::distinct(n)   # 30 expected
     
