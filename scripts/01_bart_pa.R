@@ -28,7 +28,7 @@ names(pred_stack)
 pred_names <- names(pred_stack)
 
 
-#### prepare plot data #########################################################
+#### prepare plot data and set up model ########################################
 
 species_frequency <- read_rds("data/species_frequency.rds")
 
@@ -67,10 +67,9 @@ pred_env     <- pred_df[complete_idx, ]   # complete cases only, for prediction
 identical(pred_names, names(pred_stack))
 
 #### BART model fitting ########################################################
-# Sequential: models fitted in parallel workers lose their C++ tree state,
-# so they cannot be saved or used for prediction later. Fits take ~0.1 s each.
+# Sequential: models fitted in parallel workers lose their C++ tree state.
 # These are THE models — rasters, credible intervals and response curves
-# are all computed from this list.
+# are all computed from them. Fits take seconds.
 
 bart_models <- setNames(lapply(modelable_species, function(sp) {
   train_data <- cbind(x_train, y = pa_matrix[[sp]]) |> as.data.frame()
@@ -80,12 +79,18 @@ bart_models <- setNames(lapply(modelable_species, function(sp) {
   model
 }), modelable_species)
 
-saveRDS(bart_models, "data/bart_models.rds")
-length(bart_models[["Juncus trifidus"]]$fit$state)   # should be 4
+# save one file per species (a saved list of all models lost its tree state)
+for (sp in modelable_species) {
+  invisible(bart_models[[sp]]$fit$state)
+  saveRDS(bart_models[[sp]], paste0("data/bart_pa_", gsub(" ", "_", sp), ".rds"))
+}
 
-# In a fresh session, load instead of refitting:
-# bart_models <- readRDS("data/bart_models.rds")
-# length(bart_models[["Juncus trifidus"]]$fit$state)   # verify: should be 4
+# verify the saved files, not the objects in memory
+# (a check in memory passes even when the saved file is broken)
+check <- sapply(modelable_species, \(sp)
+                length(readRDS(paste0("data/bart
+
+
 
 #### spatial projection ########################################################
 # Sequential, from the saved models. (bart_models cannot be exported to
