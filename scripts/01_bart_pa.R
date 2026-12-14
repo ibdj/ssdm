@@ -251,8 +251,7 @@ auc_results <- map_dfr(modelable_species, function(sp) {
   arrange(desc(auc))
 
 #### credible intervals of SSP changes #########################################
-# deltas: CMIP6 JJA tas anomalies, created in 03_ssp_projection.R
-# -> add there: saveRDS(deltas, "data/deltas.rds")
+# deltas: CMIP6 JJA temperature change, created in 00_prep_deltas.R
 deltas <- readRDS("data/deltas.rds")
 
 # Table of mean change, 95% CI and P(increase) per species x scenario
@@ -371,61 +370,127 @@ unexplained <- r2_results |>
          r2_drop_norm = 1 - r2)
 
 # Combine
-plot_data <- varimp_r2_norm |>
-  dplyr::select(species, variable, r2_drop_norm) |>
-  bind_rows(dplyr::select(unexplained, species, variable, r2_drop_norm)) |>
+plot_data <- dplyr::bind_rows(varimp_r2_norm, unexplained) |>
   mutate(
-    species = factor(species, levels = r2_results$species),
-    variable = factor(variable, levels = c("Unexplained", rev(pred_names)))
+    species  = factor(species, levels = rev(r2_results$species)),   # highest R² on top
+    variable = factor(variable, levels = c("Unexplained", "snowfree", "elevation",
+                                           "slope", "ndwi", "hli", "summer_t_int"))
   )
 
-# Plot
+auc_lab <- cv_results |>
+  dplyr::mutate(species = factor(species, levels = levels(plot_data$species)))
+
 ggplot(plot_data, aes(x = r2_drop_norm, y = species, fill = variable)) +
   geom_bar(stat = "identity") +
-  scale_x_continuous(labels = scales::percent) +
+  geom_text(data = auc_lab, aes(x = 1.02, y = species, label = sprintf("%.2f", cv_auc)),
+            inherit.aes = FALSE, hjust = 0, size = 3.2) +
+  annotate("text", x = 1.02, y = length(levels(plot_data$species)) + 0.8,
+           label = "AUC", hjust = 0, size = 3.2, fontface = "bold") +
+  scale_x_continuous(labels = scales::percent, expand = c(0, 0)) +
   scale_fill_manual(
-    values = c(
-      "elevation"      = "#2ca02c",
-      "slope"          = "#ff7f0e",
-      "ndwi"           = "#1f77b4",
-      "hli"            = "#9467bd",
-      "snowfree"       = "#e377c2",
-      "summer_t_int"   = "#d62728",
-      "Unexplained"    = "#D9D9D9"
-    )
+    values = c(summer_t_int = "#d62728", hli = "#9467bd", ndwi = "#1f77b4",
+               slope = "#ff7f0e", elevation = "#2ca02c", snowfree = "#e377c2",
+               Unexplained = "#D9D9D9"),
+    breaks = c("summer_t_int", "hli", "ndwi", "slope", "elevation", "snowfree", "Unexplained")
   ) +
-  labs(x = "Proportion of variance", y = NULL,
-       fill = "Variable",
-       title = "Explained variance partitioned by predictor") +
+  coord_cartesian(clip = "off") +
+  labs(x = "Proportion of variance", y = NULL, fill = "Predictor") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(face = "italic"),
+        legend.position = "bottom",
+        plot.margin = margin(15, 40, 5, 5))+
+  guides(fill = guide_legend(nrow = 1))
+
+r2_results |> dplyr::arrange(dplyr::desc(r2)) |> print(n = Inf)
+
+varimp_r2_norm |>
+  dplyr::mutate(share = r2_drop_norm / r2) |>
+  dplyr::summarise(mean_share = mean(share), min_share = min(share), max_share = max(share),
+                   .by = variable) |>
+  dplyr::arrange(dplyr::desc(mean_share))
+
+#### explained variance plot II ################################################
+share_data <- varimp_r2_norm |>
+  dplyr::mutate(share = r2_drop_norm / r2,
+                species = factor(species, levels = rev(r2_results$species[order(-r2_results$r2)])),
+                variable = factor(variable, levels = rev(c("summer_t_int", "hli", "ndwi",
+                                                           "slope", "elevation", "snowfree"))))
+
+r2_lab <- r2_results |>
+  dplyr::mutate(species = factor(species, levels = levels(share_data$species)))
+
+ggplot(share_data, aes(x = share, y = species, fill = variable)) +
+  geom_col(width = 0.8) +
+  geom_text(data = r2_lab, aes(x = 1.02, y = species, label = sprintf("%.2f", r2)),
+            inherit.aes = FALSE, hjust = 0, size = 3.2) +
+  annotate("text", x = 1.02, y = length(levels(share_data$species)) + 0.8,
+           label = "R²", hjust = 0, size = 3.2, fontface = "bold") +
+  scale_x_continuous(labels = scales::percent, expand = expansion(mult = c(0, 0.08))) +
+  scale_fill_manual(values = c(summer_t_int = "#d62728", hli = "#9467bd", ndwi = "#1f77b4",
+                               slope = "#ff7f0e", elevation = "#2ca02c", snowfree = "#e377c2"),
+                    breaks = c("summer_t_int", "hli", "ndwi", "slope", "elevation", "snowfree")) +
+  coord_cartesian(clip = "off") +
+  labs(x = "Share of explained variance", y = NULL, fill = "Predictor") +
   theme_minimal() +
   theme(axis.text.y = element_text(face = "italic"))
 
 #### response curves ###########################################################
-# Partial dependence on summer soil temperature, with 95% credible ribbon
+# Partial dependence on summer soil temperature, 95% credible band
+# (rowMeans over plots = one curve per posterior draw).
+# Grid extends 3.9 °C (SSP5-8.5 delta) beyond the warmest plot to show extrapolation.
 
-t_seq <- seq(min(x_train$summer_t_int), max(x_train$summer_t_int), length.out = 50)
+t_min <- min(x_train$summer_t_int)
+t_max <- max(x_train$summer_t_int)
+t_seq <- seq(t_min, t_max + 3.9, length.out = 40)
 
 pd_all <- map_dfr(modelable_species, function(sp) {
   map_dfr(t_seq, function(t) {
     x_pd <- x_train
     x_pd$summer_t_int <- t
-    draws <- rowMeans(dbarts:::predict.bart(bart_models[[sp]], newdata = x_pd))
+    d <- rowMeans(dbarts:::predict.bart(bart_models[[sp]], newdata = x_pd))
     tibble(species = sp, summer_t_int = t,
-           mean = mean(draws),
-           lower = quantile(draws, 0.025),
-           upper = quantile(draws, 0.975))
+           median = median(d),
+           lower  = quantile(d, 0.025),
+           upper  = quantile(d, 0.975))
   })
-})
+}, .progress = TRUE)
 
-ggplot(pd_all, aes(summer_t_int, mean)) +
-  geom_ribbon(aes(ymin = lower, ymax = upper), alpha = 0.2) +
+saveRDS(pd_all, "data/pd_summer_t.rds")
+
+dplyr::count(pd_all, species) |> dplyr::distinct(n)   # 40 expected
+
+ggplot(pd_all, aes(summer_t_int, median)) +
+  annotate("rect", xmin = t_max, xmax = Inf, ymin = -Inf, ymax = Inf,
+           fill = "grey90") +                                  # beyond warmest plot
+  geom_vline(xintercept = t_max, linetype = "dashed", colour = "grey40") +
+  geom_ribbon(aes(ymin = lower, ymax = upper), alpha = 0.3) +
   geom_line() +
   facet_wrap(~ species, ncol = 4) +
-  #facet_wrap(~ species, ncol = 4, scales = "free_y")+
   labs(x = "Summer soil temperature (°C)", y = "Occurrence probability") +
   theme_minimal() +
-  theme(strip.text = element_text(face = "italic"))
+  theme(strip.text = element_text(face = "italic"),
+        panel.grid.minor = element_blank())
 
+
+#### credible temperature response ############################################
+# Posterior contrast: occurrence at warmest plot minus coldest plot temperature
+
+pd_contrast <- map_dfr(modelable_species, function(sp) {
+  x_lo <- x_train; x_lo$summer_t_int <- t_min
+  x_hi <- x_train; x_hi$summer_t_int <- t_max
+  d <- rowMeans(dbarts:::predict.bart(bart_models[[sp]], newdata = x_hi)) -
+    rowMeans(dbarts:::predict.bart(bart_models[[sp]], newdata = x_lo))
+  tibble(species = sp,
+         median = median(d),
+         lower  = quantile(d, 0.025),
+         upper  = quantile(d, 0.975),
+         p_incr = mean(d > 0))
+}) |>
+  mutate(credible = lower > 0 | upper < 0) |>
+  arrange(median)
+
+saveRDS(pd_contrast, "data/pd_contrast.rds")
+print(pd_contrast, n = Inf)
 ##### Distribution of plots across environmental predictors ####################
 
 # Pivot x_train to long format for faceted plotting
@@ -441,3 +506,4 @@ ggplot(x_train_long, aes(x = value)) +
   labs(x = "Value", y = "Number of plots",
        title = "Distribution of plots across environmental predictors") +
   theme_minimal()
+
