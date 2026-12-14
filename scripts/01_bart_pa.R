@@ -88,8 +88,13 @@ for (sp in modelable_species) {
 # verify the saved files, not the objects in memory
 # (a check in memory passes even when the saved file is broken)
 check <- sapply(modelable_species, \(sp)
-                length(readRDS(paste0("data/bart
+                length(readRDS(paste0("data/bart_pa_", gsub(" ", "_", sp), ".rds"))$fit$state))
+stopifnot(all(check == 4))
 
+# In a fresh session, load instead of refitting:
+# bart_models <- setNames(lapply(modelable_species, \(sp)
+#   readRDS(paste0("data/bart_pa_", gsub(" ", "_", sp), ".rds"))), modelable_species)
+# stopifnot(all(sapply(bart_models, \(m) length(m$fit$state)) == 4))
 
 
 #### spatial projection ########################################################
