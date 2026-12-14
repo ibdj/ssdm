@@ -1,199 +1,208 @@
-# 00_prep_rs
-# version 2026-12-14
-# Run in a fresh R session from the project folder: source("scripts/00_prep_rs.R", echo = TRUE)
-# Outputs (saved at the end): rs.rds, pred_stack.tif
-# Needs: data/plots_sf.rds, data/tms_all_sf.rds, data/tms_metrics.rds (from 00_prep_tms.R)
-
-#### packages ##################################################################
-
-library(tidyverse)
-library(vegan)
-library(janitor)
-library(terra)
+#### packages #####
+library(rgbif)
+library(CoordinateCleaner)
 library(sf)
-library(car)
-library(caret)
+library(terra)
+library(tidyverse)
+library(ggplot2)
+library(janitor)
+library(readxl)
+library(tidyterra)
 
-#### functions #################################################################
+#### match full species list to GBIF backbone ##################################
+all_species <- read_rds("data/species_frequency.rds") |>
+  dplyr::pull(taxon) |>
+  unique()
 
-process_rast <- function(r, ref = ref_rast) {
-  aoi_src <- project(aoi_masked, crs(r))   # AOI in the raster's own CRS
-  r |>
-    crop(aoi_src) |>                        # shrink BEFORE projecting
-    project("EPSG:32622") |>
-    mask(aoi_masked) |>
-    resample(ref)
-}
+length(all_species)
 
-#### plots and aoi #############################################################
+matched_all <- purrr::map(all_species, \(x) {
+  r <- tryCatch(rgbif::name_backbone(name = x), error = \(e) NULL)
+  if (is.null(r)) { Sys.sleep(5); r <- rgbif::name_backbone(name = x) }
+  r |> dplyr::mutate(verbatim_name = x)
+}, .progress = TRUE) |>
+  purrr::list_rbind()
 
-plots_sf <- readRDS("data/plots_sf.rds")
+saveRDS(matched_all, "data/gbif_backbone_match_all.rds")
 
-aoi_plots <- plots_sf |>
-  st_bbox() |>
-  st_as_sfc() |>
-  st_buffer(50) |>
-  vect()  # convert to terra format for cropping
+# cases to review by hand: not an exact accepted species match
+matched_all |>
+  dplyr::filter(!(matchType == "EXACT" & status == "ACCEPTED" & rank == "SPECIES")) |>
+  dplyr::select(verbatim_name, scientificName, rank, status, matchType) |>
+  print(n = Inf)
 
-aoi_raw <- buffer(aoi_plots, width = 500)
+fix_names <- c("Gnaphalium supinum"              = "Omalotheca supina",
+               "Phleum commutatum"               = "Phleum alpinum",
+               "Linnaea borealis ssp. americana" = "Linnaea borealis",
+               "Hieracium hyparcticum"           = "Hieracium murorum")
 
-plot(aoi_plots)
+rematched <- purrr::imap(fix_names, \(new, old)
+                         rgbif::name_backbone(name = new) |> dplyr::mutate(verbatim_name = old)) |>
+  purrr::list_rbind()
 
-gpkg <- "data/aoi_masked.gpkg"
+rematched |> dplyr::select(verbatim_name, scientificName, rank, status, matchType, usageKey)
 
-# see what layers the gpkg contains
-vector_layers(gpkg)
-aoi_masked <- vect(gpkg)
+#### [names?] ###########################################################################
 
-# removing corner part
-parts <- disagg(aoi_masked)
-aoi_masked <- parts[which.max(expanse(parts)), ]
+modelable_species <- read_rds("data/modelable_species.rds")
 
-crs(aoi_masked, describe = TRUE)$code
+#my_species <- read_rds("data/species_frequency.rds") |> 
+#  select(taxon)
 
-# 10 m buffer around the aoi (units = metres, UTM)
-aoi_masked <- buffer(aoi_masked, width = 10)
+my_species <- as_tibble(modelable_species) |> 
+  mutate(scientificName = value) |> 
+  select(scientificName)
 
-plot(aoi_masked)
-plot(aoi_raw)
+matched_modelable <- purrr::map(my_species$scientificName, \(x) {
+  r <- tryCatch(rgbif::name_backbone(name = x), error = \(e) NULL)
+  if (is.null(r)) { Sys.sleep(5); r <- rgbif::name_backbone(name = x) }
+  r
+}, .progress = TRUE) |>
+  purrr::list_rbind()
 
-#### raster import #############################################################
+saveRDS(matched_modelable, "data/gbif_backbone_match_modelable.rds")
 
-rast_dem        <- rast("data/elevation_arcticdem-30_32622.tif") |> crop(aoi_masked)
-rast_ndvi       <- rast("data/ndvi_export_2025.tif") |> crop(aoi_masked)
-rast_ndwi       <- rast("data/ndwi.tif")
-rast_snowfree   <- rast("data/snow_free_days.tif")
+# 1. Match your names to the GBIF backbone
+keys_modelable <- matched_modelable |>
+  dplyr::filter(matchType %in% c("EXACT", "FUZZY", "VARIANT")) |>
+  dplyr::mutate(key = dplyr::coalesce(acceptedUsageKey, usageKey)) |>
+  dplyr::pull(key) |>
+  unique()
 
-rast_slope      <- terrain(rast_dem, v = "slope", unit = "degrees") |> crop(aoi_masked)
+length(keys_modelable)   # 17 expected
+saveRDS(keys_modelable, "data/keys_modelable.rds")
 
-#### raster standardising ######################################################
-
-# Define reference raster - everything gets matched to this
-ref_rast <- rast("data/ndvi_export_2025.tif") |>
-  mask(aoi_masked) |>
-  project("EPSG:32622")
-
-plot(trim(ref_rast))
-plot(aoi_masked, add = TRUE)
-
-rast_dem_proc        <- rast_dem |> process_rast()
-rast_ndvi_proc       <- rast_ndvi |> process_rast()
-rast_ndwi_proc       <- rast_ndwi |> process_rast()
-rast_snowfree_proc   <- rast_snowfree |> process_rast()
-rast_slope_proc      <- rast_slope |> process_rast()
-
-plot(trim(rast_snowfree_proc))
-
-#### raster solar radiation / heat load index ##################################
-
-# hli needs to be calculated on the uncropped dem because there will be na cells in hli otherwise
-hli <- spatialEco::hli(rast_dem)   # accepts a terra SpatRaster in recent versions
-names(hli) <- "hli"
-plot(hli)
-plot(aoi_masked, add = TRUE)
-
-rast_hli_proc <- hli |> process_rast()
-
-# check: all layers in EPSG:32622
-sapply(list(rast_dem_proc, rast_ndvi_proc, rast_ndwi_proc,
-            rast_snowfree_proc, rast_slope_proc, rast_hli_proc),
-       function(r) crs(r, describe = TRUE)$code)
-
-#### raster summer temp (interpolation) ########################################
-
-# --- Temperature interpolation: predictor selection ---
-# Goal: pick a small, physically sensible set of spatial predictors to
-# interpolate mean summer (June-August) soil temperature (-8 cm) across the AOI.
-
-# --- import the tms data and metrics ---
-tms_all_sf <- readRDS("data/tms_all_sf.rds") |>
-  mutate(serial_number = as.character(serial_number))
-tms_metrics <- readRDS("data/tms_metrics.rds")
-
-common <- intersect(names(tms_all_sf), names(tms_metrics))
-print(common)   # expect serial_number (+ plot), no value columns
-tms_sf <- dplyr::left_join(tms_all_sf, tms_metrics, by = common)
-
-# prediction stack (without temperature)
-pred_stack <- c(rast_dem_proc, rast_slope_proc, rast_ndwi_proc,
-                rast_snowfree_proc, rast_hli_proc)
-names(pred_stack) <- c("elevation", "slope", "ndwi", "snowfree", "hli")
-
-tms_sf <- tms_sf |>
-  dplyr::bind_cols(terra::extract(pred_stack, terra::vect(tms_sf), ID = FALSE))
-
-summary(tms_sf)   # check: no NAs in the five new columns
-
-# checking for multicollinearity
-cand <- c("elevation", "hli", "ndwi", "snowfree", "slope")
-
-# Correlation matrix among candidates: flags redundant predictors.
-# Informs interpretation, not inclusion by itself.
-round(cor(sf::st_drop_geometry(tms_sf)[, cand]), 2)
-
-# VIF on the full candidate model: quantifies multicollinearity.
-# Rule of thumb: >5 worth a look, >10 severe.
-full <- lm(summer_t ~ elevation + hli + ndwi + snowfree + slope, data = tms_sf)
-vif(full)
-
-# --- Best-subset selection by cross-validated prediction error ---
-# Fit every non-empty subset of candidates; rank by LOOCV-RMSE.
-# Out-of-sample error (not in-sample R2) is the selection criterion.
-
-ctrl <- trainControl(method = "LOOCV", allowParallel = FALSE)
-
-preds <- c("elevation", "hli", "ndwi", "snowfree", "slope")
-
-# all non-empty subsets of the candidate predictors
-combos <- unlist(
-  lapply(seq_along(preds), \(k) combn(preds, k, simplify = FALSE)),
-  recursive = FALSE
+# 2. One bulk download (needs GBIF credentials in .Renviron)
+d_modelable <- occ_download(
+  pred_in("taxonKey", keys_modelable),
+  pred("hasCoordinate", TRUE),
+  pred("hasGeospatialIssue", FALSE),
+  pred_lt("coordinateUncertaintyInMeters", 10000),
+  pred_in("basisOfRecord", c("PRESERVED_SPECIMEN", "HUMAN_OBSERVATION")),
+  format = "SIMPLE_CSV"
 )
 
-# LOOCV-RMSE for each candidate model
-results <- sapply(combos, function(vars) {
-  f <- reformulate(vars, response = "summer_t")
-  train(f, data = tms_sf, method = "lm", trControl = ctrl)$results$RMSE
-})
+occ_download_wait(d_modelable)
+occ_modelable <- occ_download_get(d_modelable) |> occ_download_import()
+saveRDS(occ_modelable, "data/occ_raw_modelable.rds")
 
-out <- data.frame(
-  vars = sapply(combos, paste, collapse = " + "),
-  n    = sapply(combos, length),
-  RMSE = results
+# --- 3. Clean ---
+occ_clean_modelable <- occ_modelable |>
+  as.data.frame() |>
+  cc_val(lon = "decimalLongitude", lat = "decimalLatitude") |>
+  cc_equ(lon = "decimalLongitude", lat = "decimalLatitude") |>
+  cc_zero(lon = "decimalLongitude", lat = "decimalLatitude") |>
+  cc_cen(lon = "decimalLongitude", lat = "decimalLatitude", buffer = 1000) |>
+  cc_inst(lon = "decimalLongitude", lat = "decimalLatitude")
+saveRDS(occ_clean_modelable, "data/occ_clean_modelable.rds")
+# occ_clean_modelable <- readRDS("data/occ_clean_modelable.rds")
+
+# --- checks ---
+length(keys_modelable)                                 # 17 expected
+dplyr::n_distinct(occ_modelable$species)               # ≤17 (synonyms may merge!)
+dplyr::n_distinct(occ_clean_modelable$species)
+
+# 4. Biome raster (once): WWF ecoregions -> boreal (6) / tundra (11) on EPSG:6931 grid
+
+# WWF ecoregions: download "official teow" shapefile (e.g. via WWF site)
+
+#---- Biome raster from WWF ecoregions (boreal = 6, tundra = 11) ----
+
+eco_raw <- st_read("/Users/ibdj/Library/CloudStorage/OneDrive-Aarhusuniversitet/MappingPlants/02 Modelling future changes/data/wwf_terr_ecos/wwf_terr_ecos.shp")
+
+eco <- eco_raw |>
+  dplyr::filter(BIOME %in% c(6, 11)) |>
+  st_make_valid()
+
+# drop Southern Hemisphere polygons (Antarctic/Patagonian "tundra")
+eco <- eco[sapply(st_geometry(eco), \(g) st_bbox(g)["ymax"] > 30), ] |>
+  st_transform("EPSG:6931")
+
+stopifnot(nrow(eco) > 0)   # guard: fail loudly, not with an empty raster
+
+# 50 km equal-area grid
+eco_v   <- vect(eco)
+grid    <- rast(ext(eco_v), resolution = 50000, crs = "EPSG:6931")
+biome_r <- rasterize(eco_v, grid, field = "BIOME")
+writeRaster(biome_r, "data/biome_r.tif")
+
+# checking that all data is save
+file.exists(c("data/gbif_backbone_match.rds", "data/occ_raw.rds", "data/occ_clean.rds", "data/biome_r.tif", "data/keys.rds"))
+
+biome_r <- rast("data/biome_r.tif")     # if the tif exists
+
+biome_freq <- terra::freq(biome_r)
+n_cells_boreal_total <- biome_freq$count[biome_freq$value == 6]
+n_cells_tundra_total <- biome_freq$count[biome_freq$value == 11]
+n_cells_boreal_total / n_cells_tundra_total   # sanity check ratio
+
+# 4b. Assign each occurrence to a cell + biome  -> occ_cells
+pts <- occ_clean_modelable |>
+  st_as_sf(coords = c("decimalLongitude", "decimalLatitude"), crs = 4326) |>
+  st_transform("EPSG:6931") |>
+  vect()
+
+occ_cells_modelable <- occ_clean_modelable |>
+  mutate(cell  = cells(biome_r, pts)[, "cell"],
+         biome = terra::extract(biome_r, pts)[, 2]) |>
+  filter(!is.na(biome)) |>                # drops sea, temperate, everything else
+  mutate(biome = if_else(biome == 6, "boreal", "tundra"))
+
+# 5. Index: occupied 50 km cells per species per biome
+idx_modelable <- occ_cells_modelable |>
+  dplyr::distinct(species, cell, biome) |>
+  dplyr::summarise(n = dplyr::n(), .by = c(species, biome)) |>
+  tidyr::pivot_wider(names_from = biome, values_from = n, values_fill = 0) |>
+  dplyr::mutate(B = boreal / (boreal + tundra), 
+                B_std = (boreal / n_cells_boreal_total) /
+                  (boreal / n_cells_boreal_total + tundra / n_cells_tundra_total))
+
+idx_modelable |>
+  tidyr::pivot_longer(c(B, B_std), names_to = "index", values_to = "value") |>
+  ggplot(aes(value)) +
+  geom_histogram(binwidth = 0.05, boundary = 0, fill = "grey30") +
+  geom_vline(xintercept = 0.5, linetype = "dashed") +
+  facet_wrap(~index, labeller = as_labeller(
+    c(B = "Raw B (cell proportion)", B_std = "Standardized B (affinity)"))) +
+  labs(x = "Borealness", y = "Number of species") +
+  theme_minimal()
+
+idx_modelable |> filter(B_std > 0.5)
+idx_modelable |> filter(B_std < 0.5)
+
+saveRDS(idx_modelable,"data/idx_modelable.rds")
+
+idx_modelable <- read_rds("data/idx_modelable.rds")
+
+idx_modelable |>
+  tidyr::pivot_longer(c(B, B_std), names_to = "index", values_to = "value") |>
+  dplyr::summarise(
+    n_boreal  = sum(value > 0.5),
+    n_tundra  = sum(value < 0.5),
+    pct_boreal = round(100 * mean(value > 0.5), 1),
+    pct_tundra = round(100 * mean(value < 0.5), 1),
+    .by = index
+  )
+
+borealness |> filter(str_detect(species, "Calamagrostis"))
+ggplot(idx_modelable, aes(B, B_std)) +
+  geom_abline(linetype = "dashed") +
+  geom_point() +
+  ggrepel::geom_text_repel(data = \(d) dplyr::filter(d, abs(B - B_std) > 0.1),
+                           aes(label = species), size = 2.5) +
+  theme_minimal()
+
+name_lookup <- tibble::tibble(
+  taxon   = c("Juncus trifidus", "Lycopodium annotinum", "Deschampsia flexuosa",
+              "Ledum groenlandicum", "Loiseleuria procumbens", "Calamagrostis langsdorfii"),
+  species = c("Oreojuncus trifidus", "Spinulum annotinum", "Avenella flexuosa",
+              "Rhododendron groenlandicum", "Kalmia procumbens", "Calamagrostis purpurea")
 )
 
-out[order(out$RMSE), ] |> head(10)   # 10 best models by CV-RMSE
 
-# --- Fit the selected temperature model ---
-# hli + ndwi + slope: lowest LOOCV-RMSE, all physically motivated (n = 57 loggers).
-temp_lm <- lm(summer_t ~ hli + ndwi + slope, data = tms_sf)
-summary(temp_lm)   # in-sample R2: "Multiple R-squared"
-par(mfrow = c(2, 2)); plot(temp_lm); par(mfrow = c(1, 1))
+names(idx_modelable)
+idx_modelable <- idx_modelable |>
+  dplyr::left_join(name_lookup, by = "species") |>
+  dplyr::mutate(taxon = dplyr::coalesce(taxon, species))
 
-# cross-validated performance of the selected model (numbers for the methods)
-train(summer_t ~ hli + ndwi + slope, data = tms_sf,
-      method = "lm", trControl = ctrl)$results[, c("RMSE", "Rsquared")]
-
-# interpolation with the model
-rast_temp <- terra::predict(pred_stack, temp_lm)
-names(rast_temp) <- "summer_t_int"
-plot(trim(rast_temp))
-
-summary(values(rast_temp), na.rm = TRUE)
-plot(trim(rast_temp > max(tms_sf$summer_t, na.rm = TRUE)))   # where the warmest logger is exceeded
-
-# Winter temperature, soil moisture and growing season length were also tested
-# for interpolation but could not be spatialised (LOOCV R2 < 0.12); not used.
-
-#### saving outputs ############################################################
-
-pred_stack <- c(pred_stack, rast_temp)
-names(pred_stack)   # expect elevation, slope, ndwi, snowfree, hli, summer_t_int
-
-rs <- plots_sf |>
-  dplyr::bind_cols(terra::extract(pred_stack, terra::vect(plots_sf), ID = FALSE))
-
-summary(rs)          # 130 rows, no NAs in the six predictors
-
-saveRDS(rs, "data/rs.rds")
-writeRaster(pred_stack, "data/pred_stack.tif", overwrite = TRUE)
+setdiff(modelable_species, idx_modelable$taxon)   # character(0) expected
