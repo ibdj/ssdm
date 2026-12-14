@@ -491,6 +491,36 @@ pd_contrast <- map_dfr(modelable_species, function(sp) {
 
 saveRDS(pd_contrast, "data/pd_contrast.rds")
 print(pd_contrast, n = Inf)
+
+#### credible hump response ####################################################
+# Per draw: curve at the extreme of the median curve vs. both ends of the observed range
+
+t_obs <- seq(t_min, t_max, length.out = 30)
+
+pd_hump <- map_dfr(modelable_species, function(sp) {
+  draws <- sapply(t_obs, function(t) {
+    x_pd <- x_train; x_pd$summer_t_int <- t
+    rowMeans(dbarts:::predict.bart(bart_models[[sp]], newdata = x_pd))
+  })                                                  # draws x temperatures
+  med   <- apply(draws, 2, median)
+  k     <- which.max(abs(med - mean(med)))            # peak or trough
+  sgn   <- sign(med[k] - mean(med))                   # +1 hump, -1 dip
+  d_lo  <- sgn * (draws[, k] - draws[, 1])
+  d_hi  <- sgn * (draws[, k] - draws[, length(t_obs)])
+  both  <- pmin(d_lo, d_hi)                           # must exceed both ends
+  tibble(species = sp, t_extreme = t_obs[k],
+         shape   = ifelse(sgn > 0, "hump", "dip"),
+         median  = median(both),
+         lower   = quantile(both, 0.025),
+         p_shape = mean(both > 0))
+}) |>
+  mutate(credible = lower > 0,
+         interior = t_extreme > t_min & t_extreme < t_max) |>
+  arrange(desc(p_shape))
+
+saveRDS(pd_hump, "data/pd_hump.rds")
+print(pd_hump, n = Inf)
+
 ##### Distribution of plots across environmental predictors ####################
 
 # Pivot x_train to long format for faceted plotting
