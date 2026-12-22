@@ -1,0 +1,50 @@
+# 01_glm_pa
+# Probit GLM per species: elevation, snowfree, ndwi, summer_t_int
+# (HLI and slope excluded: summer_t_int is interpolated from hli + ndwi + slope)
+
+#### packages ##################################################################
+
+library(tidyverse)
+library(sf)
+
+#### setup #####################################################################
+
+set.seed(42)
+
+modelable_species <- readRDS("data/modelable_species.rds")
+species_matrix_pa <- readRDS("data/species_matrix_pa.rds")
+rs                <- readRDS("data/rs.rds")
+
+glm_vars <- c("elevation", "snowfree", "ndwi", "summer_t_int")
+
+pa_matrix <- species_matrix_pa |>
+  as.data.frame() |>
+  tibble::rownames_to_column("plot") |>
+  dplyr::select(plot, dplyr::all_of(modelable_species)) |>
+  dplyr::left_join(sf::st_drop_geometry(rs), by = "plot")
+
+x_train <- pa_matrix |> dplyr::select(dplyr::all_of(glm_vars)) |> as.data.frame()
+
+#### fit: linear vs quadratic temperature, chosen by AIC #######################
+
+f_lin  <- y ~ elevation + snowfree + ndwi + summer_t_int
+f_quad <- y ~ elevation + snowfree + ndwi + summer_t_int + I(summer_t_int^2)
+
+glm_fits <- map(setNames(modelable_species, modelable_species), function(sp) {
+  d    <- cbind(x_train, y = pa_matrix[[sp]])
+  lin  <- glm(f_lin,  data = d, family = binomial(link = "probit"))
+  quad <- glm(f_quad, data = d, family = binomial(link = "probit"))
+  list(lin = lin, quad = quad)
+})
+
+glm_form <- imap_dfr(glm_fits, \(f, sp) tibble(
+  species  = sp,
+  aic_lin  = AIC(f$lin),
+  aic_quad = AIC(f$quad),
+  form     = ifelse(AIC(f$lin) - AIC(f$quad) > 2, "quadratic", "linear")))
+
+glm_models <- map(setNames(modelable_species, modelable_species), \(sp)
+                  glm_fits[[sp]][[ifelse(glm_form$form[glm_form$species == sp] == "quadratic", "quad", "lin")]])
+
+saveRDS(glm_models, "data/glm_models.rds")
+print(glm_form, n = Inf)
