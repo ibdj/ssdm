@@ -164,9 +164,25 @@ modelable_species <- read_rds("data/modelable_species.rds")
 idx_modelable <- idx_all |> dplyr::filter(taxon %in% modelable_species)
 setdiff(modelable_species, idx_modelable$taxon)   # character(0) expected
 
+saveRDS(idx_all,       "data/idx_all.rds")
+saveRDS(idx_modelable, "data/idx_modelable.rds")
 #### saving outputs ############################################################
 saveRDS(matched_final, "data/gbif_backbone_match_all.rds")
 saveRDS(keys_all,      "data/keys_all.rds")
 saveRDS(occ_clean_all, "data/occ_clean_all.rds")
 saveRDS(idx_all,       "data/idx_all.rds")
 saveRDS(idx_modelable, "data/idx_modelable.rds")
+
+#### comparison all species vs model species ###################################
+idx_cmp <- idx_all |>
+  dplyr::mutate(modelled = taxon %in% modelable_species)
+
+idx_cmp |>
+  dplyr::summarise(n = dplyr::n(), median = median(B_std),
+                   min = min(B_std), max = max(B_std),
+                   n_boreal = sum(B_std > 0.5), .by = modelled)
+
+idx_cmp |>
+  dplyr::arrange(dplyr::desc(B_std)) |>
+  dplyr::select(taxon, B_std, modelled) |>
+  head(15)
