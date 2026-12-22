@@ -229,3 +229,54 @@ power_all |>
                      names_prefix = "t") |>
   tibble::as_tibble() |>
   print(n = Inf)
+
+#### 08 real data: reduced probit GLM, contrast test ###########################
+
+x_red <- x_train[, red_var]
+x_lo  <- x_red; x_lo$summer_t_int <- t_min
+x_hi  <- x_red; x_hi$summer_t_int <- t_max
+
+glm_contrast <- map_dfr(modelable_species, function(sp) {
+  m <- glm(y ~ ., data = cbind(x_red, y = pa_matrix[[sp]]),
+           family = binomial(link = "probit"))
+  B <- MASS::mvrnorm(2000, coef(m), vcov(m))
+  d <- rowMeans(pnorm(B %*% t(model.matrix(~ ., x_hi)))) -
+    rowMeans(pnorm(B %*% t(model.matrix(~ ., x_lo))))
+  tibble(species = sp,
+         median = median(d),
+         lower  = quantile(d, 0.025),
+         upper  = quantile(d, 0.975),
+         p_incr = mean(d > 0))
+}) |>
+  mutate(credible = lower > 0 | upper < 0) |>
+  arrange(median)
+
+saveRDS(glm_contrast, "data/glm_contrast_reduced.rds")
+print(glm_contrast, n = Inf)
+
+#### 09 attribution check: reduced GLM + NDWI ##################################
+
+att_var <- c("elevation", "snowfree", "ndwi", "summer_t_int")
+x_att <- x_train[, att_var]
+x_lo  <- x_att; x_lo$summer_t_int <- t_min
+x_hi  <- x_att; x_hi$summer_t_int <- t_max
+
+glm_contrast_ndwi <- map_dfr(modelable_species, function(sp) {
+  m <- glm(y ~ ., data = cbind(x_att, y = pa_matrix[[sp]]),
+           family = binomial(link = "probit"))
+  B <- MASS::mvrnorm(2000, coef(m), vcov(m))
+  d <- rowMeans(pnorm(B %*% t(model.matrix(~ ., x_hi)))) -
+    rowMeans(pnorm(B %*% t(model.matrix(~ ., x_lo))))
+  tibble(species = sp, median = median(d),
+         lower = quantile(d, 0.025), upper = quantile(d, 0.975))
+}) |>
+  mutate(credible = lower > 0 | upper < 0)
+
+saveRDS(glm_contrast_ndwi, "data/glm_contrast_ndwi.rds")
+
+glm_contrast |>
+  dplyr::select(species, median_red = median, cred_red = credible) |>
+  dplyr::left_join(glm_contrast_ndwi |>
+                     dplyr::select(species, median_ndwi = median, cred_ndwi = credible),
+                   by = "species") |>
+  print(n = Inf)
