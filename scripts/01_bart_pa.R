@@ -521,6 +521,21 @@ pd_hump <- map_dfr(modelable_species, function(sp) {
 saveRDS(pd_hump, "data/pd_hump.rds")
 print(pd_hump, n = Inf)
 
+#### upper bounds ##############################################################
+
+bounds <- cred_table |>
+  dplyr::filter(scenario == "ssp585") |>
+  dplyr::transmute(species, proj_lower = lower95, proj_upper = upper95) |>
+  dplyr::left_join(pd_contrast |>
+                     dplyr::transmute(species, curve_lower = lower, curve_upper = upper),
+                   by = "species") |>
+  dplyr::mutate(dplyr::across(-species, \(x) round(x, 3)))
+
+saveRDS(bounds, "data/upper_bounds.rds")
+print(bounds, n = Inf)
+
+bounds |> dplyr::summarise(dplyr::across(-species, list(min = min, median = median, max = max)))
+
 ##### Distribution of plots across environmental predictors ####################
 
 # Pivot x_train to long format for faceted plotting
