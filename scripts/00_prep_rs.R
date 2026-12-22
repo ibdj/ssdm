@@ -197,3 +197,14 @@ summary(rs)          # 130 rows, no NAs in the six predictors
 
 saveRDS(rs, "data/rs.rds")
 writeRaster(pred_stack, "data/pred_stack.tif", overwrite = TRUE)
+
+#### comparing summer soil interpolation with and without ndwi #################
+
+foreach::registerDoSEQ()
+ctrl <- trainControl(method = "LOOCV", allowParallel = FALSE)
+d    <- sf::st_drop_geometry(tms_sf)
+
+rbind(
+  hli_ndwi_slope = train(summer_t ~ hli + ndwi + slope, data = d, method = "lm", trControl = ctrl)$results[, c("RMSE", "Rsquared")],
+  hli_slope      = train(summer_t ~ hli + slope,        data = d, method = "lm", trControl = ctrl)$results[, c("RMSE", "Rsquared")]
+)
