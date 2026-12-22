@@ -8,4 +8,7 @@
 .tiff
 .tif
 .png
+.csv
+.zip
 /data
+/output
