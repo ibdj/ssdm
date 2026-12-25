@@ -48,3 +48,35 @@ glm_models <- map(setNames(modelable_species, modelable_species), \(sp)
 
 saveRDS(glm_models, "data/glm_models.rds")
 print(glm_form, n = Inf)
+
+#### projections: present + SSPs, temperature clamped to plot range ############
+
+library(terra)
+
+pred_stack <- rast("data/pred_stack.tif")[[glm_vars]]
+deltas     <- readRDS("data/deltas.rds")
+t_min      <- min(x_train$summer_t_int)
+t_max      <- max(x_train$summer_t_int)
+scenarios  <- c(present = 0, deltas)
+
+for (sc in names(scenarios)) {
+  s <- pred_stack
+  s[["summer_t_int"]] <- clamp(s[["summer_t_int"]] + scenarios[[sc]],
+                               lower = t_min, upper = t_max, values = TRUE)
+  for (sp in modelable_species) {
+    r <- predict(s, glm_models[[sp]], type = "response", na.rm = TRUE)
+    writeRaster(r, paste0("data/glm_sdm_", gsub(" ", "_", sp), "_", sc, ".tif"),
+                overwrite = TRUE)
+  }
+  cat(sc, "done\n")
+}
+
+#### stacked richness ##########################################################
+
+glm_richness <- map(setNames(names(scenarios), names(scenarios)), \(sc)
+                    rast(paste0("data/glm_sdm_", gsub(" ", "_", modelable_species), "_", sc, ".tif")) |> sum())
+
+map_dfr(names(deltas), \(sc) tibble(
+  scenario    = sc,
+  mean_change = global(glm_richness[[sc]] - glm_richness$present, "mean", na.rm = TRUE)[1, 1],
+  pct_up      = global((glm_richness[[sc]] - glm_richness$present) > 0, "mean", na.rm = TRUE)[1, 1] * 100))
