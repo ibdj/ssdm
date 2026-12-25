@@ -7,6 +7,8 @@
 
 library(tidyverse)
 library(sf)
+library(pROC)
+library(dbarts)
 
 #### setup #####################################################################
 
@@ -160,9 +162,6 @@ glm_ci_species |> dplyr::filter(scenario == "ssp585") |>
   mutate(credible = lower > 0 | upper < 0) |> arrange(median) |> print(n = Inf)
 
 #### cross-validated AUC: GLM vs BART, same folds ##############################
-
-library(pROC)
-library(dbarts)
 
 bart_vars <- names(rast("data/pred_stack.tif"))
 x_bart    <- pa_matrix |> dplyr::select(dplyr::all_of(bart_vars)) |> as.data.frame()
