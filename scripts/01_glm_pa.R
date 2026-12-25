@@ -158,3 +158,38 @@ saveRDS(glm_ci_species,   "data/glm_ci_species.rds")
 print(glm_ci_community, n = Inf)
 glm_ci_species |> dplyr::filter(scenario == "ssp585") |>
   mutate(credible = lower > 0 | upper < 0) |> arrange(median) |> print(n = Inf)
+
+#### cross-validated AUC: GLM vs BART, same folds ##############################
+
+library(pROC)
+library(dbarts)
+
+bart_vars <- names(rast("data/pred_stack.tif"))
+x_bart    <- pa_matrix |> dplyr::select(dplyr::all_of(bart_vars)) |> as.data.frame()
+
+cv_auc <- map_dfr(seq_along(modelable_species), function(j) {
+  sp <- modelable_species[j]
+  y  <- pa_matrix[[sp]]
+  
+  set.seed(42 + j)                                    # stratified folds
+  folds <- integer(length(y))
+  folds[y == 1] <- sample(rep(1:5, length.out = sum(y == 1)))
+  folds[y == 0] <- sample(rep(1:5, length.out = sum(y == 0)))
+  
+  f <- if (glm_form$form[glm_form$species == sp] == "quadratic") f_quad else f_lin
+  
+  res <- map_dfr(1:5, function(k) {
+    tr <- folds != k; te <- folds == k
+    g  <- glm(f, data = cbind(x_train[tr, ], y = y[tr]), family = binomial(link = "probit"))
+    b  <- dbarts::bart2(y ~ ., data = cbind(x_bart[tr, ], y = y[tr]),
+                        keepTrees = TRUE, seed = j * k, verbose = FALSE)
+    tibble(
+      glm  = as.numeric(auc(roc(y[te], predict(g, newdata = x_train[te, ], type = "response"), quiet = TRUE))),
+      bart = as.numeric(auc(roc(y[te], colMeans(dbarts:::predict.bart(b, newdata = x_bart[te, ])), quiet = TRUE))))
+  })
+  
+  tibble(species = sp,
+         glm_auc = mean(res$glm),  glm_sd  = sd(res$glm),
+         bart_auc = mean(res$bart), bart_sd = sd(res$bart))
+}, .progress = TRUE) |>
+  mutate(diff = glm_auc - bart_auc) |>
