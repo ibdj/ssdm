@@ -68,9 +68,9 @@ p_main <- ggplot() +
   geom_sf(data = pts, aes(shape = type, fill = type),
           size = ifelse(pts$type == "Temperature logger", 2.7, 1.9),
           colour = "black", stroke = 0.3) +
-  geom_label(data = lab_lon, aes(x, y, label = label), vjust = -0.3, size = 2.3,
+  geom_label(data = lab_lon, aes(x, y, label = label), vjust = -0.3, size = 10 / .pt,
              label.size = 0, fill = alpha("white", 0.7), label.padding = unit(0.08, "lines")) +
-  geom_label(data = lab_lat, aes(x, y, label = label), angle = 90, vjust = 1.3, size = 2.3,
+  geom_label(data = lab_lat, aes(x, y, label = label), angle = 90, vjust = 1.3, size = 10 / .pt,
              label.size = 0, fill = alpha("white", 0.7), label.padding = unit(0.08, "lines")) +
   scale_x_continuous(breaks = lon_br) +
   scale_y_continuous(breaks = lat_br) +
@@ -78,10 +78,14 @@ p_main <- ggplot() +
                      breaks = c("Vegetation plot", "Temperature logger"), name = NULL) +
   scale_fill_manual(values = c("Vegetation plot" = "#FF00A4", "Temperature logger" = "#FFFFFF"),
                     breaks = c("Vegetation plot", "Temperature logger"), name = NULL) +
-  annotation_scale(location = "bl", width_hint = 0.25, unit_category = "metric",
-                   pad_x = unit(0.8, "cm"), pad_y = unit(0.6, "cm")) +
-  annotation_north_arrow(location = "tr", height = unit(0.8, "cm"), width = unit(0.6, "cm"),
-                         style = north_arrow_minimal()) +
+  guides(shape = guide_legend(override.aes = list(size = 2.5)),
+         fill  = guide_legend(override.aes = list(size = 2.5))) +
+  annotation_scale(location = "tl", width_hint = 0.25, unit_category = "metric",
+                   pad_x = unit(1, "cm"), pad_y = unit(0.4, "cm"),
+                   text_cex = 1, text_pad = unit(0.15, "cm")) +
+  #annotation_north_arrow(location = "tl", height = unit(0.8, "cm"), width = unit(0.6, "cm"),
+  #                       pad_x = unit(0.4, "cm"), pad_y = unit(1.4, "cm"),
+  #                       style = north_arrow_minimal(text_size = 10)) +
   coord_sf(crs = crs_utm, datum = "EPSG:4326", expand = FALSE,
            xlim = bb[c("xmin", "xmax")], ylim = bb[c("ymin", "ymax")]) +
   theme_minimal(base_size = 8) +
@@ -91,9 +95,11 @@ p_main <- ggplot() +
         axis.text = element_blank(),
         axis.ticks = element_blank(),
         legend.position = "inside",
-        legend.position.inside = c(0.01, 0.99),
+        legend.position.inside = c(0.035, 0.95),
         legend.justification = c(0, 1),
-        legend.background = element_rect(fill = "white", colour = NA))
+        legend.background = element_rect(fill = "white", colour = NA),
+        legend.text = element_text(size = 10)
+        )
 
 p_main
 
@@ -107,7 +113,7 @@ p_inset <- ggplot() +
   geom_sf(data = gl, fill = "grey85", colour = "grey40", linewidth = 0.2) +
   geom_sf(data = site, shape = 22, size = 2.5, fill = "#FF00A4", colour = "black") +
   theme_void() +
-  theme(panel.background = element_rect(fill = "white", colour = "black", linewidth = 0.3))
+  theme(panel.background = element_rect(fill = "white", colour = "gray40", linewidth = 0.1))
 
 #### combine and export ########################################################
 
@@ -118,3 +124,8 @@ h <- w * (bb[["ymax"]] - bb[["ymin"]]) / (bb[["xmax"]] - bb[["xmin"]]) + 10   # 
 dir.create("figures", showWarnings = FALSE)
 ggsave("figures/fig1_map.pdf", fig1, width = w, height = h, units = "mm")
 ggsave("figures/fig1_map.png", fig1, width = w, height = h, units = "mm", dpi = 300)
+
+fig1
+
+# caption: Study area at Kangerluarsunnguaq (Kobbefjord), south-west Greenland. Circles show the 130 vegetation plots in which vascular plant presence was recorded; triangles show the 57 TMS-4 temperature loggers used to interpolate summer soil temperature (−8 cm). Loggers sharing a location with a plot appear as a triangle behind a circle. Background: orthophoto from 2015 (10 cm resolution; COWI 2015). Projection: WGS 84 / UTM zone 22N (EPSG:32622); graticule in decimal degrees. The inset shows the location of the study area (square) in Greenland (polar stereographic projection, EPSG:3413).
+
