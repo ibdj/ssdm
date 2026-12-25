@@ -1,5 +1,5 @@
 # 00_prep_rs
-# version 2026-12-14
+# version 2026-12-25
 # Run in a fresh R session from the project folder: source("scripts/00_prep_rs.R", echo = TRUE)
 # Outputs (saved at the end): rs.rds, pred_stack.tif
 # Needs: data/plots_sf.rds, data/tms_all_sf.rds, data/tms_metrics.rds (from 00_prep_tms.R)
@@ -208,3 +208,21 @@ rbind(
   hli_ndwi_slope = train(summer_t ~ hli + ndwi + slope, data = d, method = "lm", trControl = ctrl)$results[, c("RMSE", "Rsquared")],
   hli_slope      = train(summer_t ~ hli + slope,        data = d, method = "lm", trControl = ctrl)$results[, c("RMSE", "Rsquared")]
 )
+
+terra::res(terra::rast("data/elevation_arcticdem-30_32622.tif"))
+
+##### LOOCV RMSE and R2 for each candidate model ###############################
+results <- t(sapply(combos, function(vars) {
+  f <- reformulate(vars, response = "summer_t")
+  unlist(train(f, data = tms_sf, method = "lm", trControl = ctrl)$results[, c("RMSE", "Rsquared")])
+}))
+
+interp_selection <- data.frame(
+  vars = sapply(combos, paste, collapse = " + "),
+  n    = sapply(combos, length),
+  RMSE = results[, "RMSE"],
+  R2   = results[, "Rsquared"]
+) |> dplyr::arrange(RMSE)
+
+head(interp_selection, 10)
+saveRDS(interp_selection, "data/interp_selection.rds")   # Table S1.2
