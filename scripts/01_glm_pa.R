@@ -1,4 +1,5 @@
 # 01_glm_pa
+# version 2026-12-25 10:27
 # Probit GLM per species: elevation, snowfree, ndwi, summer_t_int
 # (HLI and slope excluded: summer_t_int is interpolated from hli + ndwi + slope)
 
