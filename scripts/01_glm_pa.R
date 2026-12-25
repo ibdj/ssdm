@@ -98,3 +98,63 @@ map_dfr(names(deltas), \(sc) tibble(
   scenario    = sc,
   mean_change = global(glm_boreal[[sc]] - glm_boreal$present, "mean", na.rm = TRUE)[1, 1],
   pct_up      = global((glm_boreal[[sc]] - glm_boreal$present) > 0, "mean", na.rm = TRUE)[1, 1] * 100))
+
+#### speicies changes ##########################################################
+
+glm_sp_change <- map_dfr(modelable_species, \(sp) tibble(
+  species = sp,
+  B_std   = B[match(sp, modelable_species)],
+  change  = global(rast(paste0("data/glm_sdm_", gsub(" ", "_", sp), "_ssp585.tif")) -
+                     rast(paste0("data/glm_sdm_", gsub(" ", "_", sp), "_present.tif")),
+                   "mean", na.rm = TRUE)[1, 1])) |>
+  arrange(desc(change))
+
+print(glm_sp_change, n = Inf)
+cor(glm_sp_change$B_std, glm_sp_change$change, method = "spearman")
+
+#### credible intervals: richness, borealness, species change ##################
+# 10,000 pixels; 2,000 coefficient draws per species (multivariate normal)
+
+set.seed(42)
+pix    <- as.data.frame(pred_stack, na.rm = TRUE)
+pix    <- pix[sample(nrow(pix), 10000), ]
+n_draw <- 2000
+
+coef_draws <- map(glm_models, \(m) MASS::mvrnorm(n_draw, coef(m), vcov(m)))
+
+p_draws <- function(sp, sc) {                       # pixels x draws
+  d <- pix
+  d$summer_t_int <- pmin(pmax(d$summer_t_int + scenarios[[sc]], t_min), t_max)
+  X <- model.matrix(delete.response(terms(glm_models[[sp]])), d)
+  pnorm(X %*% t(coef_draws[[sp]]))
+}
+
+agg <- map(setNames(names(scenarios), names(scenarios)), function(sc) {
+  num <- den <- matrix(0, nrow(pix), n_draw)
+  sp_mean <- list()
+  for (sp in modelable_species) {
+    P   <- p_draws(sp, sc)
+    num <- num + P * B[match(sp, modelable_species)]
+    den <- den + P
+    sp_mean[[sp]] <- colMeans(P)
+  }
+  list(rich = colMeans(den), bor = colMeans(num / den), sp = sp_mean)
+}, .progress = TRUE)
+
+summ <- \(x) tibble(median = median(x), lower = quantile(x, 0.025),
+                    upper = quantile(x, 0.975), p_incr = mean(x > 0))
+
+glm_ci_community <- map_dfr(names(deltas), \(sc) dplyr::bind_rows(
+  summ(agg[[sc]]$rich - agg$present$rich) |> mutate(metric = "richness"),
+  summ(agg[[sc]]$bor  - agg$present$bor)  |> mutate(metric = "borealness")) |>
+    mutate(scenario = sc), .id = NULL)
+
+glm_ci_species <- map_dfr(names(deltas), \(sc) map_dfr(modelable_species, \(sp)
+                                                       summ(agg[[sc]]$sp[[sp]] - agg$present$sp[[sp]]) |> mutate(species = sp, scenario = sc)))
+
+saveRDS(glm_ci_community, "data/glm_ci_community.rds")
+saveRDS(glm_ci_species,   "data/glm_ci_species.rds")
+
+print(glm_ci_community, n = Inf)
+glm_ci_species |> dplyr::filter(scenario == "ssp585") |>
+  mutate(credible = lower > 0 | upper < 0) |> arrange(median) |> print(n = Inf)
