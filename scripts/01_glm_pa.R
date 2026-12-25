@@ -81,3 +81,20 @@ map_dfr(names(deltas), \(sc) tibble(
   scenario    = sc,
   mean_change = global(glm_richness[[sc]] - glm_richness$present, "mean", na.rm = TRUE)[1, 1],
   pct_up      = global((glm_richness[[sc]] - glm_richness$present) > 0, "mean", na.rm = TRUE)[1, 1] * 100))
+
+#### community borealness ######################################################
+# sum(p * B_std) / sum(p) per pixel
+
+idx_modelable <- readRDS("data/idx_modelable.rds")
+B <- idx_modelable$B_std[match(modelable_species, idx_modelable$taxon)]
+stopifnot(!anyNA(B))
+
+glm_boreal <- map(setNames(names(scenarios), names(scenarios)), function(sc) {
+  s <- rast(paste0("data/glm_sdm_", gsub(" ", "_", modelable_species), "_", sc, ".tif"))
+  sum(s * B) / sum(s)
+})
+
+map_dfr(names(deltas), \(sc) tibble(
+  scenario    = sc,
+  mean_change = global(glm_boreal[[sc]] - glm_boreal$present, "mean", na.rm = TRUE)[1, 1],
+  pct_up      = global((glm_boreal[[sc]] - glm_boreal$present) > 0, "mean", na.rm = TRUE)[1, 1] * 100))
