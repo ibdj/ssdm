@@ -192,3 +192,8 @@ cv_auc <- map_dfr(seq_along(modelable_species), function(j) {
          bart_auc = mean(res$bart), bart_sd = sd(res$bart))
 }, .progress = TRUE) |>
   mutate(diff = glm_auc - bart_auc) |>
+  arrange(desc(glm_auc))
+
+saveRDS(cv_auc, "data/cv_auc_glm_bart.rds")
+print(cv_auc, n = Inf)
+cv_auc |> summarise(glm = median(glm_auc), bart = median(bart_auc), glm_better = sum(diff > 0))
