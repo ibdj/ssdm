@@ -226,3 +226,37 @@ interp_selection <- data.frame(
 
 head(interp_selection, 10)
 saveRDS(interp_selection, "data/interp_selection.rds")   # Table S1.2
+
+#### logger check: measured vs interpolated (LOOCV) ############################
+
+ctrl_pred <- trainControl(method = "LOOCV", savePredictions = "final", allowParallel = FALSE)
+cv_fit    <- train(summer_t ~ hli + ndwi + slope, data = sf::st_drop_geometry(tms_sf),
+                   method = "lm", trControl = ctrl_pred)
+lc <- cv_fit$pred                                   # obs = measured, pred = LOOCV predicted
+
+range(lc$obs); range(lc$pred)                       # measured vs predicted range
+sd(lc$obs);    sd(lc$pred)
+coef(lm(pred ~ obs, data = lc))                     # slope < 1 = compression towards the mean
+
+#### plotting the temperature relations ship #####
+
+fit   <- lm(pred ~ obs, data = lc)
+b0    <- coef(fit)[1]; b1 <- coef(fit)[2]
+cross <- b0 / (1 - b1)                      # where fitted line meets 1:1
+r2_cv <- cor(lc$obs, lc$pred)^2             # compare with b1
+
+lims <- range(c(lc$obs, lc$pred))
+
+ggplot(lc, aes(obs, pred)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", colour = "grey50") +
+  geom_point(alpha = 0.7) +
+  geom_smooth(method = "lm", se = TRUE, colour = "darkorange") +
+  geom_vline(xintercept = cross, linetype = "dotted", colour = "grey40") +
+  annotate("text", x = cross, y = lims[1], hjust = -0.05, vjust = 0, size = 3,
+           label = sprintf("lines cross at %.1f °C", cross)) +
+  coord_equal(xlim = lims, ylim = lims) +
+  labs(x = "Measured summer temperature (°C)",
+       y = "LOOCV predicted summer temperature (°C)",
+       subtitle = sprintf("slope = %.2f, intercept = %.2f, LOOCV R² = %.2f",
+                          b1, b0, r2_cv)) +
+  theme_minimal()
